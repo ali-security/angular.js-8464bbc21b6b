@@ -362,6 +362,20 @@ describe('SCE', function() {
         expect(adjustMatcher(/^a.*b$/).exec('-a.b-')).toBeNull();
       });
 
+      it('should apply ^ & $ to every branch of a top-level alternation', function() {
+        expect(adjustMatcher(/foo|bar/).exec('foo')).not.toBeNull();
+        expect(adjustMatcher(/foo|bar/).exec('bar')).not.toBeNull();
+        // Suffix after the first branch is not allowed.
+        expect(adjustMatcher(/foo|bar/).exec('foox')).toBeNull();
+        // Prefix before the last branch is not allowed.
+        expect(adjustMatcher(/foo|bar/).exec('xbar')).toBeNull();
+        expect(adjustMatcher(/foo|bar/).exec('xfoo')).toBeNull();
+        expect(adjustMatcher(/foo|bar/).exec('barx')).toBeNull();
+        // Alternations that already have ^ & $ on each branch should also work.
+        expect(adjustMatcher(/^foo$|^bar$/).exec('bar')).not.toBeNull();
+        expect(adjustMatcher(/^foo$|^bar$/).exec('xbar')).toBeNull();
+      });
+
       it('should should match * and **', function() {
         expect(adjustMatcher('*://*.example.com/**').exec('http://www.example.com/path')).not.toBeNull();
       });
@@ -398,6 +412,24 @@ describe('SCE', function() {
           // Prefix not allowed even though original regex does not contain a leading ^.
           expect(function() { $sce.getTrustedResourceUrl('xhttp://example.com/foo'); }).toThrowMinErr(
             '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: xhttp://example.com/foo');
+        }
+      ));
+
+      it('should match entire regex for every branch of a top-level alternation', runTest(
+        {
+          whiteList: [/https:\/\/good1\.example\.com(\/.*)?|https:\/\/good2\.example\.com\/.*/],
+          blackList: []
+        }, function($sce) {
+          expect($sce.getTrustedResourceUrl('https://good1.example.com/foo')).toEqual('https://good1.example.com/foo');
+          expect($sce.getTrustedResourceUrl('https://good2.example.com/foo')).toEqual('https://good2.example.com/foo');
+          // Suffix not allowed after the first branch, even though the regex has no ending $.
+          expect(function() { $sce.getTrustedResourceUrl('https://good1.example.com.evil.com/foo'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://good1.example.com.evil.com/foo');
+          // Prefix not allowed before the last branch, even though the regex has no leading ^.
+          expect(function() { $sce.getTrustedResourceUrl('https://evil.com/?https://good2.example.com/'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://evil.com/?https://good2.example.com/');
+          expect(function() { $sce.getTrustedResourceUrl('https://evil.com/https://good2.example.com/foo'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://evil.com/https://good2.example.com/foo');
         }
       ));
     });
