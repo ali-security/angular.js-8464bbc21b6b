@@ -2052,38 +2052,23 @@ function $CompileProvider($provide, $$sanitizeUriProvider) {
       // `$sce.trustAsHtml` on the whole `img` tag and inject it into the DOM using the
       // `ng-bind-html` directive.
 
-      var result = '';
+      var srcsetValues = value.split(',');
+      var sanitizedSrcset = [];
 
-      // first check if there are spaces because it's not the same pattern
-      var trimmedSrcset = trim(value);
-      //                (   999x   ,|   999w   ,|   ,|,   )
-      var srcPattern = /(\s+\d+x\s*,|\s+\d+w\s*,|\s+,|,\s+)/;
-      var pattern = /\s/.test(trimmedSrcset) ? srcPattern : /(,)/;
-
-      // split srcset into tuple of uri and descriptor except for the last item
-      var rawUris = trimmedSrcset.split(pattern);
-
-      // for each tuples
-      var nbrUrisWith2parts = Math.floor(rawUris.length / 2);
-      for (var i = 0; i < nbrUrisWith2parts; i++) {
-        var innerIdx = i * 2;
+      for (var i = 0; i < srcsetValues.length; i++) {
+        var srcsetValue = trim(srcsetValues[i]).replace(/\s{2,}/, ' ');
+        // split the srcset candidate into uri and descriptor
+        var srcsetParts = srcsetValue.split(' ');
         // sanitize the uri
-        result += $sce.getTrustedMediaUrl(trim(rawUris[innerIdx]));
-        // add the descriptor
-        result += ' ' + trim(rawUris[innerIdx + 1]);
+        var result = $sce.getTrustedMediaUrl(srcsetParts[0]);
+        // and add the descriptor if any
+        if (srcsetParts[1] !== undefined) {
+          result += ' ' + srcsetParts[1];
+        }
+        sanitizedSrcset.push(result);
       }
 
-      // split the last item into uri and descriptor
-      var lastTuple = trim(rawUris[i * 2]).split(/\s/);
-
-      // sanitize the last uri
-      result += $sce.getTrustedMediaUrl(trim(lastTuple[0]));
-
-      // and add the last descriptor if any
-      if (lastTuple.length === 2) {
-        result += (' ' + trim(lastTuple[1]));
-      }
-      return result;
+      return sanitizedSrcset.join(',');
     }
 
 

@@ -30,6 +30,21 @@ describe('ngSrcset', function() {
     expect(element.attr('srcset')).toBe('http://example.com/image1.png 1x,unsafe:javascript:doEvilStuff() 2x');
   }));
 
+  it('should sanitize srcset with long whitespace runs in linear time (CVE-2024-21490)',
+    inject(function($rootScope, $compile) {
+      var whitespace = new Array(50001).join(' ');
+      $rootScope.imageUrl = 'http://example.com/image.png' + whitespace + '1x';
+      element = $compile('<img ng-srcset="{{imageUrl}}">')($rootScope);
+
+      var start = Date.now();
+      $rootScope.$digest();
+      var elapsed = Date.now() - start;
+
+      expect(elapsed).toBeLessThan(500);
+      expect(element.attr('srcset')).toBe('http://example.com/image.png 1x');
+    })
+  );
+
   it('should not throw an error if undefined', inject(function($rootScope, $compile) {
     element = $compile('<img ng-attr-srcset="{{undefined}}">')($rootScope);
     $rootScope.$digest();
