@@ -48,21 +48,41 @@ function snakeToCamel(name) {
     .replace(UNDERSCORE_LOWERCASE_REGEXP, fnCamelCaseReplace);
 }
 
-function adjustMatcher(matcher) {
+// Matches the (optional) scheme and the '//' that introduce the authority part of a string matcher.
+var MATCHER_AUTHORITY_START_REGEXP = /^(?:[^:/?#]*:)?\/\//;
+
+function convertWildcardsToRegExp(matcherPart, singleWildcard) {
+  return escapeForRegexp(matcherPart).
+              replace(/\\\*\\\*/g, '.*').
+              replace(/\\\*/g, singleWildcard);
+}
+
+function adjustMatcher(matcher, isBlacklistMatcher) {
   if (matcher === 'self') {
     return matcher;
   } else if (isString(matcher)) {
     // Strings match exactly except for 2 wildcards - '*' and '**'.
-    // '*' matches any character except those from the set ':/.?&'.
+    // '*' matches any character except those from the set ':/.?&;'.
+    // In the scheme and authority part of a whitelist matcher (i.e. before the path), '*' does not
+    // match '@' either, so that it can not span the userinfo ('user:password@') and the host of a
+    // URL (e.g. 'https://myapp-*.example.com/**' must not match 'https://myapp-x@evil.example.com/',
+    // whose host is 'evil.example.com'). Blacklist matchers keep matching '@' there, since a wider
+    // match in the blacklist only blocks more URLs.
     // '**' matches any character (like .* in a RegExp).
     // More than 2 *'s raises an error as it's ill defined.
     if (matcher.indexOf('***') > -1) {
       throw $sceMinErr('iwcard',
           'Illegal sequence *** in string matcher.  String: {0}', matcher);
     }
-    matcher = escapeForRegexp(matcher).
-                  replace(/\\\*\\\*/g, '.*').
-                  replace(/\\\*/g, '[^:/.?&;]*');
+    // The path starts at the first '/' after '[scheme:]//'. If the matcher has no '//', it can not
+    // be split into authority and path reliably, so the whole matcher is treated as the authority
+    // part, which is the most restrictive choice.
+    var authorityStart = MATCHER_AUTHORITY_START_REGEXP.exec(matcher);
+    var pathStart = authorityStart ? matcher.indexOf('/', authorityStart[0].length) : -1;
+    if (pathStart === -1) pathStart = matcher.length;
+    var authorityWildcard = isBlacklistMatcher ? '[^:/.?&;]*' : '[^:/.?&;@]*';
+    matcher = convertWildcardsToRegExp(matcher.substring(0, pathStart), authorityWildcard) +
+              convertWildcardsToRegExp(matcher.substring(pathStart), '[^:/.?&;]*');
     return new RegExp('^(?:' + matcher + ')$');
   } else if (isRegExp(matcher)) {
     // The only other type of matcher allowed is a Regexp.
@@ -78,11 +98,11 @@ function adjustMatcher(matcher) {
 }
 
 
-function adjustMatchers(matchers) {
+function adjustMatchers(matchers, isBlacklist) {
   var adjustedMatchers = [];
   if (isDefined(matchers)) {
     forEach(matchers, function(matcher) {
-      adjustedMatchers.push(adjustMatcher(matcher));
+      adjustedMatchers.push(adjustMatcher(matcher, isBlacklist));
     });
   }
   return adjustedMatchers;
@@ -244,7 +264,7 @@ function $SceDelegateProvider() {
 
   this.resourceUrlBlacklist = function(value) {
     if (arguments.length) {
-      resourceUrlBlacklist = adjustMatchers(value);
+      resourceUrlBlacklist = adjustMatchers(value, true);
     }
     return resourceUrlBlacklist;
   };
@@ -657,7 +677,10 @@ function $SceDelegateProvider() {
  *      match themselves.
  *    - `*`: matches zero or more occurrences of any character other than one of the following 6
  *      characters: '`:`', '`/`', '`.`', '`?`', '`&`' and '`;`'.  It's a useful wildcard for use
- *      in a whitelist.
+ *      in a whitelist.  In the scheme and authority part of a whitelist pattern (i.e. before the
+ *      path), it does not match '`@`' either, so that it can not match across the userinfo and the
+ *      host of a URL.  (e.g. `https://myapp-*.example.com/**` does not match
+ *      `https://myapp-x@evil.example.com/`, whose host is `evil.example.com`.)
  *    - `**`: matches zero or more occurrences of *any* character.  As such, it's not
  *      appropriate for use in a scheme, domain, etc. as it would match too much.  (e.g.
  *      http://**.example.com/ would match http://evil.com/?ignore=.example.com/ and that might

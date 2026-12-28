@@ -379,6 +379,24 @@ describe('SCE', function() {
       it('should should match * and **', function() {
         expect(adjustMatcher('*://*.example.com/**').exec('http://www.example.com/path')).not.toBeNull();
       });
+
+      it('should not let the * wildcard match "@" before the path in whitelist matchers', function() {
+        expect(adjustMatcher('https://myapp-*.example.com/**').exec('https://myapp-foo.example.com/a')).not.toBeNull();
+        expect(adjustMatcher('https://myapp-*.example.com/**').exec('https://myapp-x@evil.example.com/')).toBeNull();
+        expect(adjustMatcher('https://example.com:*/**').exec('https://example.com:8080/a')).not.toBeNull();
+        expect(adjustMatcher('https://example.com:*/**').exec('https://example.com:x@evil/')).toBeNull();
+        expect(adjustMatcher('*://*.example.com').exec('https://x@www.example.com')).toBeNull();
+        // Without '//', the whole matcher is treated as the part before the path.
+        expect(adjustMatcher('http:*.example.com/**').exec('http:x@www.example.com/a')).toBeNull();
+        // The * wildcard still matches "@" in the path.
+        expect(adjustMatcher('https://unpkg.com/*/**').exec('https://unpkg.com/@scope/pkg/index.js')).not.toBeNull();
+        expect(adjustMatcher('https://example.com/*').exec('https://example.com/user@host')).not.toBeNull();
+      });
+
+      it('should let the * wildcard match "@" before the path in blacklist matchers', function() {
+        expect(adjustMatcher('https://*.evil.com/**', true).exec('https://x@y.evil.com/')).not.toBeNull();
+        expect(adjustMatcher('https://example.com:*/**', true).exec('https://example.com:x@evil/')).not.toBeNull();
+      });
     });
 
     describe('regex matcher', function() {
@@ -492,6 +510,50 @@ describe('SCE', function() {
           expect($sce.getTrustedResourceUrl('http://example.com/foo-bar')).toEqual('http://example.com/foo-bar');
           // The ** wildcard accepts the ':/.?&' characters.
           expect($sce.getTrustedResourceUrl('http://example.com/foo:1/2.3?4&5-6')).toEqual('http://example.com/foo:1/2.3?4&5-6');
+        }
+      ));
+
+      it('should not let the * wildcard match across the userinfo and the host', runTest(
+        {
+          whiteList: ['https://myapp-*.example.com/**', 'https://example.com:*/**'],
+          blackList: []
+        }, function($sce) {
+          expect($sce.getTrustedResourceUrl('https://myapp-foo.example.com/a.html')).toEqual('https://myapp-foo.example.com/a.html');
+          expect($sce.getTrustedResourceUrl('https://example.com:8080/a.html')).toEqual('https://example.com:8080/a.html');
+          // The host of this URL is 'evil.example.com' ('myapp-x' is the userinfo).
+          expect(function() { $sce.getTrustedResourceUrl('https://myapp-x@evil.example.com/'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://myapp-x@evil.example.com/');
+          expect(function() { $sce.getTrustedResourceUrl('https://myapp-x@evil.example.com/a.html'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://myapp-x@evil.example.com/a.html');
+          // The host of this URL is 'evil' ('example.com:x' is the userinfo).
+          expect(function() { $sce.getTrustedResourceUrl('https://example.com:x@evil/'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://example.com:x@evil/');
+          // The host of this URL is 'evil' ('example.com:8080' is the userinfo).
+          expect(function() { $sce.getTrustedResourceUrl('https://example.com:8080@evil/a.html'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://example.com:8080@evil/a.html');
+        }
+      ));
+
+      it('should still let the * wildcard match "@" in the path', runTest(
+        {
+          whiteList: ['https://unpkg.com/*/**'],
+          blackList: []
+        }, function($sce) {
+          expect($sce.getTrustedResourceUrl('https://unpkg.com/@scope/pkg/index.js')).toEqual('https://unpkg.com/@scope/pkg/index.js');
+          expect($sce.getTrustedResourceUrl('https://unpkg.com/pkg/index.js')).toEqual('https://unpkg.com/pkg/index.js');
+        }
+      ));
+
+      it('should still let the * wildcard match the userinfo in the blacklist', runTest(
+        {
+          whiteList: ['https://**'],
+          blackList: ['https://*.evil.com/**']
+        }, function($sce) {
+          expect($sce.getTrustedResourceUrl('https://example.com/a.html')).toEqual('https://example.com/a.html');
+          expect(function() { $sce.getTrustedResourceUrl('https://www.evil.com/a.html'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://www.evil.com/a.html');
+          expect(function() { $sce.getTrustedResourceUrl('https://x@www.evil.com/a.html'); }).toThrowMinErr(
+            '$sce', 'insecurl', 'Blocked loading resource from url not allowed by $sceDelegate policy.  URL: https://x@www.evil.com/a.html');
         }
       ));
 
