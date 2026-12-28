@@ -3785,8 +3785,10 @@ function $CompileProvider($provide, $$sanitizeUriProvider) {
           (nodeName === "image") && (attrNormalizedName === 'href' || attrNormalizedName === 'ngHref')
       ) {
         return $sce.MEDIA_URL;
-      } else if (nodeName === 'a' && (attrNormalizedName === 'href' ||
-                                 attrNormalizedName === 'ngHref')) {
+      } else if ((nodeName === 'a' || nodeName === 'area') &&
+                 (attrNormalizedName === 'href' || attrNormalizedName === 'ngHref')) {
+        // `<area href>` is a navigable link just like `<a href>`, so it requires the same
+        // URL context (and sanitization) to prevent `javascript:` URL injection.
         return $sce.URL;
       }
     }

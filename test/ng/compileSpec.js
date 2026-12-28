@@ -11756,6 +11756,110 @@ describe('$compile', function() {
     }));
   });
 
+  describe('area[href] sanitization', function() {
+    it('should NOT require trusted values for whitelisted values', inject(function($rootScope, $compile) {
+      $rootScope.testUrl = 'http://example.com/image.png'; // `http` is whitelisted
+      element = $compile('<area href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('href')).toEqual('http://example.com/image.png');
+
+      element = $compile('<area ng-href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('ng-href')).toEqual('http://example.com/image.png');
+      expect(element.attr('href')).toEqual('http://example.com/image.png');
+
+      element = $compile('<area ng-attr-href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('href')).toEqual('http://example.com/image.png');
+    }));
+
+    it('should accept trusted values for non-whitelisted values', inject(function($rootScope, $compile, $sce) {
+      $rootScope.testUrl = $sce.trustAsUrl('javascript:foo()'); // `javascript` is not whitelisted
+      element = $compile('<area href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('href')).toEqual('javascript:foo()');
+
+      element = $compile('<area ng-href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('ng-href')).toEqual('javascript:foo()');
+
+      element = $compile('<area ng-attr-href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('href')).toEqual('javascript:foo()');
+    }));
+
+    it('should sanitize non-whitelisted values', inject(function($rootScope, $compile) {
+      $rootScope.testUrl = 'javascript:foo()'; // `javascript` is not whitelisted
+      element = $compile('<area href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('href')).toEqual('unsafe:javascript:foo()');
+
+      element = $compile('<area ng-href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('href')).toEqual('unsafe:javascript:foo()');
+
+      element = $compile('<area ng-attr-href="{{testUrl}}">')($rootScope);
+      $rootScope.$digest();
+      expect(element.attr('href')).toEqual('unsafe:javascript:foo()');
+    }));
+
+    it('should sanitize non-whitelisted values for an area inside an image map',
+        inject(function($rootScope, $compile) {
+      $rootScope.testUrl = 'javascript:alert(document.domain)';
+      element = $compile(
+          '<div>' +
+            '<map name="m">' +
+              '<area id="interp" shape="rect" coords="0,0,10,10" href="{{testUrl}}">' +
+              '<area id="nghref" shape="rect" coords="10,10,20,20" ng-href="{{testUrl}}">' +
+              '<area id="ngattr" shape="rect" coords="20,20,30,30" ng-attr-href="{{testUrl}}">' +
+            '</map>' +
+          '</div>')($rootScope);
+      $rootScope.$digest();
+
+      var areas = element.find('area');
+      expect(areas.length).toBe(3);
+      for (var i = 0; i < areas.length; i++) {
+        expect(areas.eq(i).attr('href')).toEqual('unsafe:javascript:alert(document.domain)');
+      }
+    }));
+
+    it('should not sanitize attributes other than href/ng-href', inject(function($compile, $rootScope) {
+      element = $compile('<area title="{{testUrl}}">')($rootScope);
+      $rootScope.testUrl = 'javascript:doEvilStuff()';
+      $rootScope.$apply();
+
+      expect(element.attr('title')).toBe('javascript:doEvilStuff()');
+    }));
+
+    it('should use $$sanitizeUri', function() {
+      var $$sanitizeUri = jasmine.createSpy('$$sanitizeUri').and.returnValue('someSanitizedUrl');
+      module(function($provide) {
+        $provide.value('$$sanitizeUri', $$sanitizeUri);
+      });
+      inject(function($compile, $rootScope) {
+        element = $compile('<area href="{{testUrl}}">')($rootScope);
+        $rootScope.testUrl = 'someUrl';
+        $rootScope.$apply();
+        expect(element.attr('href')).toBe('someSanitizedUrl');
+        expect($$sanitizeUri).toHaveBeenCalledWith($rootScope.testUrl, false);
+
+        $$sanitizeUri.calls.reset();
+
+        element = $compile('<area ng-href="{{testUrl}}">')($rootScope);
+        $rootScope.$apply();
+        expect(element.attr('href')).toBe('someSanitizedUrl');
+        expect($$sanitizeUri).toHaveBeenCalledWith($rootScope.testUrl, false);
+
+        $$sanitizeUri.calls.reset();
+
+        element = $compile('<area ng-attr-href="{{testUrl}}">')($rootScope);
+        $rootScope.$apply();
+        expect(element.attr('href')).toBe('someSanitizedUrl');
+        expect($$sanitizeUri).toHaveBeenCalledWith($rootScope.testUrl, false);
+      });
+    });
+  });
+
   describe('interpolation on HTML DOM event handler attributes onclick, onXYZ, formaction', function() {
     it('should disallow interpolation on onclick', inject(function($compile, $rootScope) {
       // All interpolations are disallowed.
