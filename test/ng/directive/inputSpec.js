@@ -4794,6 +4794,22 @@ describe('input', function() {
     });
 
 
+    it('should validate url with a long run of slashes in linear time (CVE-2023-26118)', function() {
+      var inputElm = helper.compileInput('<input type="url" ng-model="url" name="alias" />');
+      var widget = $rootScope.form.alias;
+      var slashes = new Array(50001).join('/');
+
+      var start = Date.now();
+      helper.changeInputValueTo('http:' + slashes);
+      var elapsed = Date.now() - start;
+
+      expect(elapsed).toBeLessThan(500);
+      expect($rootScope.url).toBeUndefined();
+      expect(inputElm).toBeInvalid();
+      expect(widget.$error.url).toBeTruthy();
+    });
+
+
     describe('URL_REGEXP', function() {
       // See valid URLs in RFC3987 (http://tools.ietf.org/html/rfc3987)
       // Note: We are being more lenient, because browsers are too.
@@ -4904,6 +4920,22 @@ describe('input', function() {
 
         /* global URL_REGEXP: false */
         expect(URL_REGEXP.test(url)).toBe(valid);
+      });
+
+      it('should validate url in linear time when the scheme is followed by many slashes (CVE-2023-26118)', function() {
+        var slashes = new Array(50001).join('/');
+
+        var start = Date.now();
+        var results = [
+          URL_REGEXP.test('http:' + slashes),
+          URL_REGEXP.test('http:' + slashes + ' '),
+          URL_REGEXP.test('http:' + slashes + ':'),
+          URL_REGEXP.test('http:' + slashes + 'username:password@example.com')
+        ];
+        var elapsed = Date.now() - start;
+
+        expect(elapsed).toBeLessThan(500);
+        expect(results).toEqual([false, false, false, true]);
       });
     });
   });
