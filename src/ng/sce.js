@@ -51,11 +51,93 @@ function snakeToCamel(name) {
 // Matches the (optional) scheme and the '//' that introduce the authority part of a string matcher.
 var MATCHER_AUTHORITY_START_REGEXP = /^(?:[^:/?#]*:)?\/\//;
 
-function convertWildcardsToRegExp(matcherPart, singleWildcard) {
-  return escapeForRegexp(matcherPart).
-              replace(/\\\*\\\*/g, '.*').
-              replace(/\\\*/g, singleWildcard);
+// The characters that the '*' wildcard of a string matcher does not match.
+var WILDCARD_EXCLUDED_CHARS = ':/.?&;';
+// The characters that the '*' wildcard does not match in the scheme and authority part of a
+// whitelist matcher.
+var AUTHORITY_WILDCARD_EXCLUDED_CHARS = ':/.?&;@';
+// The characters that the '**' wildcard does not match, i.e. the line terminators (like '.' in a
+// RegExp).
+var DOUBLE_WILDCARD_EXCLUDED_CHARS = '\n\r\u2028\u2029';
+
+// A string matcher with '*' and '**' wildcards.
+// Converting such a matcher into a RegExp (e.g. 'https://example.com/*-v*.js' into
+// /^https:\/\/example\.com\/[^:/.?&;]*-v[^:/.?&;]*\.js$/) is vulnerable to ReDoS: when such a RegExp
+// does not match a URL, its runtime grows polynomially with the length of the URL (and the number of
+// wildcards), because of backtracking.
+// Instead, the matcher is split into tokens (a literal character or a wildcard) and every position
+// in the matcher that the URL can have reached is tracked at once, while walking over the URL only
+// once. So the runtime is linear in the length of the URL.
+// Like the RegExp matchers, it exposes `exec()` (and `test()`) and matches the whole URL.
+function WildcardMatcher(matcher, pathStart, isBlacklistMatcher) {
+  var tokens = [];
+  var i = 0;
+  var length = matcher.length;
+  // For a literal character token, `chars` is the character to match.
+  // For a wildcard token, `chars` are the characters that the wildcard does not match.
+  while (i < length) {
+    if (matcher.charAt(i) !== '*') {
+      tokens.push({wildcard: false, chars: matcher.charAt(i)});
+      i++;
+    } else if (matcher.charAt(i + 1) === '*') {
+      tokens.push({wildcard: true, chars: DOUBLE_WILDCARD_EXCLUDED_CHARS});
+      i += 2;
+    } else {
+      tokens.push({
+        wildcard: true,
+        chars: (i < pathStart && !isBlacklistMatcher) ?
+            AUTHORITY_WILDCARD_EXCLUDED_CHARS : WILDCARD_EXCLUDED_CHARS
+      });
+      i++;
+    }
+  }
+  this.tokens = tokens;
 }
+
+// Adds `index` (meaning that the first `index` tokens have been matched) to `states`, as well as
+// the indexes that follow it by letting wildcards match zero characters.
+function addWildcardMatcherState(tokens, states, index) {
+  while (!states[index]) {
+    states[index] = true;
+    if (index === tokens.length || !tokens[index].wildcard) break;
+    index++;
+  }
+}
+
+WildcardMatcher.prototype.exec = function(str) {
+  var tokens = this.tokens;
+  var length = tokens.length;
+  var states = [];
+  var nextStates, matched, token, ch, i, j;
+
+  str = String(str);
+  addWildcardMatcherState(tokens, states, 0);
+  for (i = 0; i < str.length; i++) {
+    ch = str.charAt(i);
+    nextStates = [];
+    matched = false;
+    for (j = 0; j < length; j++) {
+      if (!states[j]) continue;
+      token = tokens[j];
+      if (token.wildcard) {
+        if (token.chars.indexOf(ch) === -1) {
+          addWildcardMatcherState(tokens, nextStates, j);
+          matched = true;
+        }
+      } else if (token.chars === ch) {
+        addWildcardMatcherState(tokens, nextStates, j + 1);
+        matched = true;
+      }
+    }
+    if (!matched) return null;
+    states = nextStates;
+  }
+  return states[length] ? [str] : null;
+};
+
+WildcardMatcher.prototype.test = function(str) {
+  return this.exec(str) !== null;
+};
 
 function adjustMatcher(matcher, isBlacklistMatcher) {
   if (matcher === 'self') {
@@ -80,10 +162,9 @@ function adjustMatcher(matcher, isBlacklistMatcher) {
     var authorityStart = MATCHER_AUTHORITY_START_REGEXP.exec(matcher);
     var pathStart = authorityStart ? matcher.indexOf('/', authorityStart[0].length) : -1;
     if (pathStart === -1) pathStart = matcher.length;
-    var authorityWildcard = isBlacklistMatcher ? '[^:/.?&;]*' : '[^:/.?&;@]*';
-    matcher = convertWildcardsToRegExp(matcher.substring(0, pathStart), authorityWildcard) +
-              convertWildcardsToRegExp(matcher.substring(pathStart), '[^:/.?&;]*');
-    return new RegExp('^(?:' + matcher + ')$');
+    // The matcher is not converted into a RegExp, since that would be vulnerable to ReDoS.
+    // See WildcardMatcher.
+    return new WildcardMatcher(matcher, pathStart, isBlacklistMatcher);
   } else if (isRegExp(matcher)) {
     // The only other type of matcher allowed is a Regexp.
     // Match entire URL / disallow partial matches.
@@ -91,6 +172,10 @@ function adjustMatcher(matcher, isBlacklistMatcher) {
     // The source is wrapped in a non-capturing group so that the anchors apply to the whole
     // pattern, including every branch of a top-level alternation (e.g. /a|b/).
     return new RegExp('^(?:' + matcher.source + ')$');
+  } else if (matcher instanceof WildcardMatcher) {
+    // A string matcher that has already been adjusted (e.g. one returned by
+    // `$sceDelegateProvider.resourceUrlWhitelist()`).
+    return matcher;
   } else {
     throw $sceMinErr('imatcher',
         'Matchers may only be "self", string patterns or RegExp objects');
@@ -284,7 +369,7 @@ function $SceDelegateProvider() {
       if (matcher === 'self') {
         return urlIsSameOrigin(parsedUrl) || urlIsSameOriginAsBaseUrl(parsedUrl);
       } else {
-        // definitely a regex.  See adjustMatchers()
+        // definitely a regex or a WildcardMatcher.  See adjustMatchers()
         return !!matcher.exec(parsedUrl.href);
       }
     }
