@@ -199,6 +199,29 @@ describe('filters', function() {
         expect(currency(-1.07, '')).toBe('  --  1.07  --  ');
       })
     );
+
+    it('should handle long whitespace runs around the currency symbol without backtracking',
+      inject(function($locale) {
+        var pattern = $locale.NUMBER_FORMATS.PATTERNS[1];
+        var spaces = new Array(50001).join(' ');
+        pattern.posPre = spaces + '\u00A4' + spaces;
+        pattern.posSuf = spaces + 'x';
+        pattern.negPre = pattern.negSuf = '';
+
+        expect(currency(+1.07, '')).toBe('1.07' + spaces + 'x');
+        expect(currency(+1.07, '$')).toBe(spaces + '$' + spaces + '1.07' + spaces + 'x');
+      })
+    );
+
+    it('should return the formatted number as is when it contains no currency symbol',
+      inject(function($locale) {
+        var pattern = $locale.NUMBER_FORMATS.PATTERNS[1];
+        pattern.posPre = pattern.posSuf = '  ';
+
+        expect(currency(+1.07, '')).toBe('  1.07  ');
+        expect(currency(+1.07, '$')).toBe('  1.07  ');
+      })
+    );
   });
 
   describe('number', function() {

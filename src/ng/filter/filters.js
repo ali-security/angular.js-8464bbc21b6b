@@ -68,15 +68,41 @@ function currencyFilter($locale) {
       fractionSize = formats.PATTERNS[1].maxFrac;
     }
 
-    // If the currency symbol is empty, trim whitespace around the symbol
-    var currencySymbolRe = !currencySymbol ? /\s*\u00A4\s*/g : /\u00A4/g;
-
     // if null or undefined pass it through
-    return (amount == null)
-        ? amount
-        : formatNumber(amount, formats.PATTERNS[1], formats.GROUP_SEP, formats.DECIMAL_SEP, fractionSize).
-            replace(currencySymbolRe, currencySymbol);
+    if (amount === null || amount === undefined) {
+      return amount;
+    }
+
+    var formattedNumber = formatNumber(amount, formats.PATTERNS[1], formats.GROUP_SEP, formats.DECIMAL_SEP, fractionSize);
+    // Validate if currency symbol whitespace trimming is required by checking for the currency symbol first. Fixes potential ReDoS vulnerability - https://www.cve.org/CVERecord?id=CVE-2022-25844
+    if (formattedNumber.indexOf('\u00A4') === -1) return formattedNumber;
+    if (currencySymbol) return formattedNumber.replace(/\u00A4/g, currencySymbol);
+    /* here we know we have u00A4 so at least 2 splitted part and currency symbol is empty*/
+    var splitted = formattedNumber.split('\u00A4');
+    var splittedend = splitted.length - 1;
+    splitted[0] = currencyTrimEnd(splitted[0]);
+    splitted[splittedend] = currencyTrimStart(splitted[splittedend]);
+    if (splittedend > 1) {
+      for (var i = 1; i < splittedend; i++) splitted[i] = trim(splitted[i]);
+    }
+    return splitted.join('');
   };
+}
+
+var CURRENCY_WHITESPACE_CHAR_RE = /\s/;
+
+// Linear-time ES5 equivalent of String.prototype.trimEnd
+function currencyTrimEnd(str) {
+  var end = str.length;
+  while (end > 0 && CURRENCY_WHITESPACE_CHAR_RE.test(str.charAt(end - 1))) end--;
+  return str.slice(0, end);
+}
+
+// Linear-time ES5 equivalent of String.prototype.trimStart
+function currencyTrimStart(str) {
+  var start = 0;
+  while (start < str.length && CURRENCY_WHITESPACE_CHAR_RE.test(str.charAt(start))) start++;
+  return str.slice(start);
 }
 
 /**
